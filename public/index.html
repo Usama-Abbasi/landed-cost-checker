@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landed Cost &amp; Recall Checker</title>
+<style>
+  :root { --ink:#1d2421; --muted:#66706b; --line:#dfe4e1; --bg:#f7f8f6; --card:#fff; --accent:#1f5c46; --warn:#a8641b; --bad:#a83232; --ok:#2c7a4b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:28px 24px 8px; max-width:1080px; margin:auto; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  header p { margin:0; color:var(--muted); }
+  main { max-width:1080px; margin:auto; padding:16px 24px 48px; display:grid; grid-template-columns: 360px 1fr; gap:24px; align-items:start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  label { display:block; font-weight:600; font-size:13px; margin:14px 0 6px; }
+  label:first-child { margin-top:0; }
+  input[type=text], input[type=number], select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:7px; font:inherit; background:#fff; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  button { font:inherit; border:0; border-radius:7px; padding:10px 14px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  button.secondary { background:#e8eeeb; color:var(--ink); }
+  button:disabled { opacity:.55; cursor:default; }
+  .hint { color:var(--muted); font-size:12.5px; margin-top:4px; }
+  .dest { display:grid; grid-template-columns: 22px 1fr 110px; gap:8px; align-items:center; margin:6px 0; }
+  .dest span { font-size:14px; }
+  .suggest { margin-top:6px; border:1px solid var(--line); border-radius:7px; max-height:220px; overflow:auto; display:none; }
+  .suggest div { padding:8px 10px; border-bottom:1px solid var(--line); cursor:pointer; font-size:13px; }
+  .suggest div:hover { background:#f0f4f2; }
+  .suggest b { font-variant-numeric: tabular-nums; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); font-weight:600; }
+  td.num, th.num { text-align:right; }
+  tr.best td { background:#eef6f1; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:600; }
+  .pill.ok { background:#e3f2e8; color:var(--ok); } .pill.warn { background:#f8ecdd; color:var(--warn); } .pill.bad { background:#f6e1e1; color:var(--bad); }
+  .muted { color:var(--muted); }
+  .stack > * + * { margin-top:16px; }
+  .choice { margin-top:8px; }
+  .choice select { font-size:13px; }
+  .recall { border-left:3px solid var(--line); padding-left:12px; margin-top:12px; }
+  .recall a { color:var(--accent); }
+  .err { color:var(--bad); font-size:13px; }
+  .meta { font-size:12px; color:var(--muted); margin-top:10px; }
+  .empty { color:var(--muted); text-align:center; padding:40px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Landed Cost &amp; Recall Checker</h1>
+  <p>Before you list or ship a product abroad: what it really costs to land in each market, and whether it is under an open recall. Data from the Pricemend API.</p>
+</header>
+<main>
+  <form id="form" class="card" autocomplete="off">
+    <label for="desc">Product</label>
+    <div class="row">
+      <input id="desc" type="text" placeholder="e.g. bluetooth headphones" value="bluetooth headphones">
+      <button type="button" id="findCode" class="secondary" style="flex:0 0 auto">Find code</button>
+    </div>
+    <div id="suggest" class="suggest"></div>
+
+    <label for="hts">HTS / HS code</label>
+    <input id="hts" type="text" placeholder="8518.30.20.00" value="8518302000" required>
+
+    <label for="origin">Made in</label>
+    <select id="origin">
+      <option value="CN">China</option><option value="VN">Vietnam</option><option value="IN">India</option>
+      <option value="PK">Pakistan</option><option value="BD">Bangladesh</option><option value="TR">Türkiye</option>
+      <option value="MX">Mexico</option><option value="US">United States</option>
+    </select>
+
+    <label>Sell into (customs value in local currency)</label>
+    <div id="dests"></div>
+    <label style="font-weight:500;display:flex;gap:8px;align-items:center;margin-top:10px">
+      <input type="checkbox" id="parcel"> Shipped straight to a consumer as one parcel (UK/EU low-value rules)
+    </label>
+
+    <label for="upc">Recall check (UPC or exact product name, optional)</label>
+    <input id="upc" type="text" placeholder="UPC / EAN, or leave blank to use the product name">
+
+    <div style="margin-top:18px"><button type="submit" id="go" style="width:100%">Check landed cost</button></div>
+    <p class="hint">Estimates only. Customs decides classification and duty at entry.</p>
+  </form>
+
+  <section class="stack" id="out">
+    <div class="card empty">Pick a product and markets, then run a check.</div>
+  </section>
+</main>
+
+<script>
+const DESTS = [
+  { code: "US", name: "United States", cur: "USD", value: 100, on: true },
+  { code: "GB", name: "United Kingdom", cur: "GBP", value: 80, on: true },
+  { code: "DE", name: "Germany (EU)", cur: "EUR", value: 92, on: true },
+  { code: "FR", name: "France (EU)", cur: "EUR", value: 92, on: false },
+  { code: "NL", name: "Netherlands (EU)", cur: "EUR", value: 92, on: false },
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const money = (n, cur) => n == null ? "—" : new Intl.NumberFormat("en", { style: "currency", currency: cur }).format(n);
+
+$("dests").innerHTML = DESTS.map((d) => `
+  <div class="dest">
+    <input type="checkbox" id="d_${d.code}" ${d.on ? "checked" : ""}>
+    <span>${d.name}</span>
+    <input type="number" id="v_${d.code}" min="1" step="0.01" value="${d.value}" title="Customs value in ${d.cur}" aria-label="${d.name} value in ${d.cur}">
+  </div>`).join("");
+
+// per-destination code overrides chosen from Pricemend's "choices"
+const override = {};
+
+$("findCode").onclick = async () => {
+  const q = $("desc").value.trim();
+  if (q.length < 2) return;
+  const box = $("suggest");
+  box.style.display = "block";
+  box.innerHTML = '<div class="muted">Searching…</div>';
+  try {
+    const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&destination=US`);
+    const rows = await r.json();
+    if (!r.ok) throw new Error(rows.error || r.status);
+    box.innerHTML = rows.length ? rows.map((x) => `<div data-code="${esc(x.hts_code)}"><b>${esc(x.hts_code)}</b> · ${esc(x.general_rate || "")}<br><span class="muted">${esc((x.description || "").split(">").map((s) => s.trim().replace(/:$/, "").split(/[,;]/)[0]).slice(-2).join(" › "))}</span></div>`).join("") : '<div class="muted">No match</div>';
+    box.querySelectorAll("[data-code]").forEach((el) => el.onclick = () => { $("hts").value = el.dataset.code.replace(/\./g, ""); box.style.display = "none"; Object.keys(override).forEach((k) => delete override[k]); });
+  } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+};
+
+async function run() {
+  const destinations = DESTS.filter((d) => $("d_" + d.code).checked)
+    .map((d) => ({ code: d.code, value: Number($("v_" + d.code).value), ...(override[d.code] ? { hts_code: override[d.code] } : {}) }));
+  if (!destinations.length) return;
+  const upc = $("upc").value.trim();
+  const body = {
+    hts_code: $("hts").value.trim(),
+    origin: $("origin").value,
+    destinations,
+    parcel: $("parcel").checked,
+    product: /^\d{8,14}$/.test(upc) ? { upc } : { title: upc || $("desc").value.trim() },
+  };
+  $("go").disabled = true; $("go").textContent = "Checking…";
+  try {
+    const r = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.issues ? data.issues.map((i) => i.message).join("; ") : data.error);
+    render(data);
+  } catch (e) {
+    $("out").innerHTML = `<div class="card err">${esc(e.message)}</div>`;
+  } finally { $("go").disabled = false; $("go").textContent = "Check landed cost"; }
+}
+$("form").onsubmit = (e) => { e.preventDefault(); run(); };
+
+function render(d) {
+  const ready = d.markets.filter((m) => !m.needs_choice);
+  // compare by effective rate, since the markets use different currencies
+  const best = ready.slice().sort((a, b) => (a.landed_cost / a.customs_value) - (b.landed_cost / b.customs_value))[0];
+  const rows = d.markets.map((m) => {
+    if (m.needs_choice) {
+      return `<tr><td><b>${esc(m.market)}</b><div class="choice"><select data-dest="${m.destination}">
+        <option value="">Pick the exact ${esc(m.market)} line (${m.needs_choice.length})…</option>
+        ${m.needs_choice.map((c) => `<option value="${esc(c.code)}">${esc(c.code)} · ${esc(c.third_country_duty || "")} · ${esc(c.description || "")}</option>`).join("")}
+      </select></div><div class="hint">${esc(m.notes[0] || "")}</div></td><td colspan="4"></td></tr>`;
+    }
+    const extras = m.extra_duties.map((x) => `<div class="hint">+ ${esc(x.program)}${x.rate_pct != null ? ` ${x.rate_pct}%` : ""}: ${money(x.amount, m.currency)}</div>`).join("");
+    const markup = ((m.landed_cost / m.customs_value - 1) * 100).toFixed(1);
+    return `<tr class="${m === best && ready.length > 1 ? "best" : ""}">
+      <td><b>${esc(m.market)}</b>${m === best && ready.length > 1 ? ' <span class="pill ok">cheapest</span>' : ""}<div class="hint">code ${esc(m.code_used)}${m.cached ? " · cached" : ""}</div></td>
+      <td class="num">${money(m.customs_value, m.currency)}</td>
+      <td class="num">${money(m.total_duty, m.currency)}<div class="hint">${esc(m.base_duty.rate || "")}</div>${extras}</td>
+      <td class="num">${money(m.fees + (m.import_tax?.amount || 0), m.currency)}${m.import_tax ? `<div class="hint">${esc(m.import_tax.name)} ${m.import_tax.rate_pct}%</div>` : m.fees ? '<div class="hint">MPF + HMF</div>' : ""}</td>
+      <td class="num"><b>${money(m.landed_cost, m.currency)}</b><div class="hint">+${markup}% on value</div></td>
+    </tr>`;
+  }).join("");
+
+  const rc = d.recall;
+  let recallHtml = '<p class="muted">No product name or UPC given.</p>';
+  if (rc) {
+    const verdict = rc.recalled ? ["bad", "Recalled"] : rc.resale?.verdict === "verify" ? ["warn", "Check the label"] : ["ok", "No open recall found"];
+    recallHtml = `<p><span class="pill ${verdict[0]}">${verdict[1]}</span> ${esc(rc.resale?.why || "")}</p>` +
+      rc.recalls.slice(0, 3).map((x) => `<div class="recall"><b>${esc(x.title)}</b><div class="hint">${esc(x.source.toUpperCase())} · ${esc(x.recall_date || "")}${x.confidence ? " · match: " + esc(x.confidence) : ""}</div>
+        ${x.hazards?.[0] ? `<div>${esc(x.hazards[0].slice(0, 220))}${x.hazards[0].length > 220 ? "…" : ""}</div>` : ""}
+        ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">Official notice</a>` : ""}</div>`).join("");
+  }
+
+  $("out").innerHTML = `
+    <div class="card"><h2>Landed cost by market</h2>
+      <table><thead><tr><th>Market</th><th class="num">Value</th><th class="num">Duty</th><th class="num">Fees &amp; tax</th><th class="num">Landed</th></tr></thead><tbody>${rows}</tbody></table>
+      ${d.errors.map((e) => `<p class="err">${esc(e.where)}: ${esc(e.message)}</p>`).join("")}
+      <p class="meta">${d.api_calls} Pricemend call${d.api_calls === 1 ? "" : "s"} · ${d.ms} ms · repeated lookups are served from cache</p>
+    </div>
+    <div class="card"><h2>Recall check</h2>${recallHtml}</div>`;
+
+  document.querySelectorAll("select[data-dest]").forEach((s) => s.onchange = () => { if (s.value) { override[s.dataset.dest] = s.value; run(); } });
+}
+</script>
+</body>
+</html>
