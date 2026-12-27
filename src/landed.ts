@@ -44,7 +44,7 @@ export interface MarketResult {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export function normalizeDuty(dest: string, value: number, r: DutyResponse, cached = false): MarketResult {
+export function normalizeDuty(dest: string, value: number, r: DutyResponse, cached = false, requestedCode = ""): MarketResult {
   const currency = r.currency ?? currencyFor(dest);
   const base = r.regular_duty ?? r.duty ?? { rate_text: null, amount: 0 };
   const extras = (r.additional ?? []).map((a) => ({
@@ -61,7 +61,7 @@ export function normalizeDuty(dest: string, value: number, r: DutyResponse, cach
     destination: dest,
     market: r.market_name ?? (dest === "US" ? "United States" : dest),
     currency,
-    code_used: r.commodity_code ?? r.hts_code ?? "",
+    code_used: r.commodity_code ?? r.hts_code ?? requestedCode,
     description: r.description ?? null,
     customs_value: r.customs_value ?? r.customs_value_usd ?? value,
     base_duty: { rate: base.rate_text, amount: base.amount },
@@ -103,7 +103,7 @@ export class LandedCostService {
           calls++;
           return this.client.duty(req);
         });
-        return normalizeDuty(d.code, d.value, value, cached);
+        return normalizeDuty(d.code, d.value, value, cached, code);
       } catch (e) {
         errors.push({ where: `duty ${d.code}`, message: (e as Error).message });
         return null;
