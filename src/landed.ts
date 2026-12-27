@@ -2,10 +2,12 @@
 // and runs the duty and recall lookups for a product in parallel.
 
 import { z } from "zod";
+import { PricemendError } from "./pricemend.js";
 import type { DutyResponse, PricemendClient, RecallResponse, TariffChoice } from "./pricemend.js";
 import { TtlCache } from "./cache.js";
 
 export const CURRENCY: Record<string, string> = { US: "USD", GB: "GBP" };
+export const MARKET_NAMES: Record<string, string> = { US: "United States", GB: "United Kingdom", DE: "European Union", FR: "European Union", NL: "European Union" };
 export const currencyFor = (dest: string) => CURRENCY[dest] ?? "EUR";
 
 export const CheckInput = z.object({
@@ -31,7 +33,7 @@ export interface MarketResult {
   description: string | null;
   customs_value: number;
   base_duty: { rate: string | null; amount: number };
-  extra_duties: Array<{ program: string; rate_pct?: number; amount: number }>;
+  extra_duties: Array<{ program: string; heading?: string; rate_pct?: number; amount: number }>;
   total_duty: number;
   fees: number;
   import_tax: { name: string; rate_pct: number; amount: number } | null;
@@ -49,6 +51,7 @@ export function normalizeDuty(dest: string, value: number, r: DutyResponse, cach
   const base = r.regular_duty ?? r.duty ?? { rate_text: null, amount: 0 };
   const extras = (r.additional ?? []).map((a) => ({
     program: a.program ?? a.heading ?? "Additional duty",
+    heading: a.heading,
     rate_pct: a.rate_pct,
     amount: a.amount ?? 0,
   }));
@@ -59,7 +62,7 @@ export function normalizeDuty(dest: string, value: number, r: DutyResponse, cach
 
   return {
     destination: dest,
-    market: r.market_name ?? (dest === "US" ? "United States" : dest),
+    market: r.market_name ?? MARKET_NAMES[dest] ?? dest,
     currency,
     code_used: r.commodity_code ?? r.hts_code ?? requestedCode,
     description: r.description ?? null,
@@ -105,7 +108,10 @@ export class LandedCostService {
         });
         return normalizeDuty(d.code, d.value, value, cached, code);
       } catch (e) {
-        errors.push({ where: `duty ${d.code}`, message: (e as Error).message });
+        const msg = e instanceof PricemendError && e.status === 404
+          ? `No ${d.code === "US" ? "US HTS" : d.code} tariff line for ${code}. Use "Find code" to pick a valid one.`
+          : (e as Error).message;
+        errors.push({ where: `duty ${d.code}`, message: msg });
         return null;
       }
     });

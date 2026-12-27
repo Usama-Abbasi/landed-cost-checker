@@ -21,7 +21,8 @@ export function createApp(service: LandedCostService, client: PricemendClient) {
       // queries (plural/singular, then the most specific single word) before giving up.
       const words = q.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
       const flip = (w: string) => (w.endsWith("s") ? w.slice(0, -1) : `${w}s`);
-      const attempts = [...new Set([q, words.map(flip).join(" "), ...words.slice().reverse(), ...words.slice().reverse().map(flip)])].slice(0, 5);
+      const lastFlipped = [...words.slice(0, -1), flip(words[words.length - 1] ?? "")].join(" ");
+      const attempts = [...new Set([q, lastFlipped, ...words.slice().reverse(), ...words.slice().reverse().map(flip)])].filter(Boolean).slice(0, 5);
       let results: Awaited<ReturnType<typeof client.search>>["results"] = [];
       let used = q;
       for (const a of attempts) {

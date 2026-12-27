@@ -104,3 +104,14 @@ test("cache expires entries after the TTL", () => {
   now = 1001;
   assert.equal(c.get("a"), undefined);
 });
+
+test("a 404 from Pricemend becomes a clear message telling the user what to do", async () => {
+  const f = (async () => new Response('{"detail":"No HTS line"}', { status: 404 })) as typeof fetch;
+  const svc = new LandedCostService(new PricemendClient("k", "https://pricemend.test", f));
+  const out = await svc.check({ hts_code: "6403990000", origin: "VN", parcel: false, destinations: [{ code: "US", value: 60 }] });
+  assert.match(out.errors[0].message, /No US HTS tariff line for 6403990000/);
+});
+
+test("markets that need a line choice still get a readable name", () => {
+  assert.equal(normalizeDuty("GB", 50, { choices: [{ code: "6403990590" }], needs: ["pick one"] }).market, "United Kingdom");
+});

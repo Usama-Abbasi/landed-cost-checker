@@ -150,8 +150,23 @@ async function run() {
   } finally { $("go").disabled = false; $("go").textContent = "Check landed cost"; }
 }
 $("form").onsubmit = (e) => { e.preventDefault(); run(); };
+// A new code means earlier UK/EU line picks no longer apply.
+$("hts").addEventListener("input", () => Object.keys(override).forEach((k) => delete override[k]));
+// Fade old results as soon as an input changes, so they never look like the current answer.
+const markStale = (e) => {
+  if (e.target.id === "desc") return;
+  const out = $("out");
+  if (!out.querySelector("table") || out.dataset.stale) return;
+  out.dataset.stale = "1";
+  out.style.opacity = ".45";
+  out.insertAdjacentHTML("afterbegin", '<div class="card" id="staleNote" style="opacity:1"><b>Inputs changed.</b> Click “Check landed cost” to update.</div>');
+};
+$("form").addEventListener("input", markStale);
+$("form").addEventListener("change", markStale);
 
 function render(d) {
+  delete $("out").dataset.stale;
+  $("out").style.opacity = "";
   const ready = d.markets.filter((m) => !m.needs_choice);
   // compare by effective rate, since the markets use different currencies
   const best = ready.slice().sort((a, b) => (a.landed_cost / a.customs_value) - (b.landed_cost / b.customs_value))[0];
@@ -162,7 +177,7 @@ function render(d) {
         ${m.needs_choice.map((c) => `<option value="${esc(c.code)}">${esc(c.code)} · ${esc(c.third_country_duty || "")} · ${esc(c.description || "")}</option>`).join("")}
       </select></div><div class="hint">${esc(m.notes[0] || "")}</div></td><td colspan="4"></td></tr>`;
     }
-    const extras = m.extra_duties.map((x) => `<div class="hint">+ ${esc(x.program)}${x.rate_pct != null ? ` ${x.rate_pct}%` : ""}: ${money(x.amount, m.currency)}</div>`).join("");
+    const extras = m.extra_duties.map((x) => `<div class="hint">+ ${esc(x.program)}${x.heading ? ` (${esc(x.heading)})` : ""}${x.rate_pct != null ? ` ${x.rate_pct}%` : ""}: ${money(x.amount, m.currency)}</div>`).join("");
     const markup = ((m.landed_cost / m.customs_value - 1) * 100).toFixed(1);
     return `<tr class="${m === best && ready.length > 1 ? "best" : ""}">
       <td><b>${esc(m.market)}</b>${m === best && ready.length > 1 ? ' <span class="pill ok">cheapest</span>' : ""}<div class="hint">code ${esc(m.code_used)}${m.cached ? " · cached" : ""}</div></td>
